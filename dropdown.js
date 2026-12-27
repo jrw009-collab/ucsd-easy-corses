@@ -11,6 +11,8 @@ const SEARCH_AT = 12; // lists with more options than this get a search box
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 let seq = 0;
 let openDd = null;
+// short names students type for a major
+const NICK = { cs: 'computer science', compsci: 'computer science', ee: 'electrical', ce: 'computer engineering', ds: 'data science', ai: 'artificial intelligence', bme: 'bioengineering' };
 
 export function enhanceSelect(sel) {
   if (sel._dd) { sel._dd.refresh(); return sel._dd; }
@@ -61,7 +63,8 @@ export function enhanceSelect(sel) {
   }
 
   function draw() {
-    const q = search.value.trim().toLowerCase();
+    const typed = search.value.trim().toLowerCase();
+    const q = NICK[typed] || typed;
     const words = q.split(/\s+/).filter(Boolean);
     items = options().filter((o) => !words.length || words.every((w) => `${o.text} ${o.group}`.toLowerCase().includes(w)));
     let lastGroup = null;
@@ -72,7 +75,7 @@ export function enhanceSelect(sel) {
       const selected = o.i === sel.selectedIndex;
       html += `<li role="option" id="${id}-${k}" data-k="${k}" class="dd-opt${selected ? ' sel' : ''}${o.disabled ? ' dis' : ''}" aria-selected="${selected}">${esc(o.text)}</li>`;
     });
-    list.innerHTML = html || '<li class="dd-empty" role="presentation">No matches</li>';
+    list.innerHTML = html || `<li class="dd-empty" role="presentation">No matches${sel.id === 'major' ? '. Not sure yet? Pick one you\'re considering and switch any time.' : ''}</li>`;
     if (active >= items.length) active = items.length - 1;
     mark();
   }

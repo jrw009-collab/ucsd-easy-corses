@@ -9,6 +9,8 @@
   --line: #dde3ea;
   --bg: #f4f6f9;
   --card: #fff;
+  --soft: #eceff4;
+  --ease: cubic-bezier(.22, 1, .36, 1);
   --good: #1a7f4b;
   --good-bg: #e5f4ec;
   --warn: #9a6200;
@@ -456,3 +458,155 @@ em.avoid-tag { font-style: normal; font-size: 11px; font-weight: 600; padding: 1
 
 /* ERC regional specialization picker (step 1) */
 #regionField small { display: block; margin-top: 5px; font-weight: 400; font-size: 12px; color: var(--muted); }
+
+/* ---- folded extras: filters, avoid list, plan notes */
+.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after { content: "▾"; color: var(--muted); }
+.fold[open] > summary::after { transform: rotate(180deg); }
+.fold > summary h2 { margin: 0; font-size: 17px; }
+.fold[open] > summary { margin-bottom: 12px; }
+.fold .controls { margin-top: 0; }
+.sort-note { margin: 12px 0 10px; color: var(--muted); font-size: 13px; }
+.plan-notes { margin-top: 16px; font-size: 13.5px; color: var(--muted); }
+.plan-notes > summary { justify-content: flex-start; color: var(--blue); }
+.plan-notes ul { margin: 0; padding-left: 20px; }
+.plan-notes li { margin-bottom: 6px; }
+.setup .paste-actions { margin-top: 18px; }
+.summary + .card { margin-top: 20px; }
+
+/* ================================================================ friendlier look
+   Navy, gold and the A+ badge stay the brand. The badge shape repeats as the grade tile, the one bright
+   element on the page; everything around it stays quiet. */
+h2 { font-weight: 700; }
+.card, .req, .stat { border-radius: 16px; border-color: rgba(24, 43, 73, .08); box-shadow: 0 1px 2px rgba(24, 43, 73, .05); }
+.card { padding: 24px; }
+
+/* header: search is the first thing you can do */
+.top { padding: 24px 0 32px; border-bottom: 0; }
+.top h1.brand { font-size: 24px; font-weight: 700; }
+.brand .logo { width: 40px; height: 40px; filter: none; }
+.brand .a { font-weight: 700; text-shadow: none; }
+.find { margin: 40px 0 0; max-width: 680px; }
+.find h2 { margin: 0 0 16px; color: #fff; font-size: 36px; line-height: 1.12; font-weight: 700; letter-spacing: -.02em; text-wrap: balance; }
+.find-box input { font-size: 17px; padding: 16px 16px 16px 48px; border: 0; border-radius: 12px; }
+.find-box input:focus { box-shadow: 0 0 0 3px var(--yellow); }
+.find-box svg { left: 16px; width: 20px; height: 20px; margin-top: -10px; }
+.tries { margin: 12px 0 0 !important; font-size: 14px; color: #c9d4e3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tries button { font: inherit; color: #fff; background: rgba(255, 255, 255, .1); border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer; transition: background-color .15s var(--ease); }
+.tries button:hover { background: rgba(255, 255, 255, .18); }
+.top .tagline { margin-top: 24px; font-size: 14px; color: #a9b8cc; }
+.find-results { margin-bottom: 16px; }
+
+/* setup */
+.setup-title { margin: 0 0 20px; font-size: 24px; }
+.step { margin-top: 24px; }
+.setup-title + .step { margin-top: 0; }
+.step .num { background: var(--yellow); color: var(--navy); border-radius: 8px; }
+button.primary { border-radius: 12px; padding: 14px 28px; font-size: 16px; transition: background-color .15s var(--ease), transform .15s var(--ease); }
+button.primary:active, .pick:active { transform: scale(.98); }
+.modes { display: inline-flex; gap: 4px; padding: 4px; background: var(--soft); border-radius: 12px; }
+.modes button { font: inherit; font-size: 14px; font-weight: 500; color: var(--muted); background: none; border: 0; border-radius: 8px; padding: 8px 16px; min-height: 40px; cursor: pointer; }
+.modes button[aria-selected=true] { background: #fff; color: var(--navy); box-shadow: 0 1px 2px rgba(24, 43, 73, .1); }
+#tapPane, #pastePane { margin-top: 16px; }
+.pick-count { margin: 0 0 12px; font-size: 14px; color: var(--muted); }
+.pick-count.on { color: var(--good); font-weight: 600; }
+.pick-group { margin: 0 0 16px; }
+.pick-group h4 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--navy); }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.picks:empty { display: none; }
+#pickAlso { margin-bottom: 16px; }
+.pick { font: inherit; font-size: 14px; min-height: 40px; padding: 8px 12px; color: var(--ink); background: #fff; border: 1px solid #c9d2dc; border-radius: 10px; cursor: pointer; text-align: left; transition: background-color .15s var(--ease), border-color .15s var(--ease), transform .15s var(--ease); }
+.pick small { color: var(--muted); }
+.pick:hover { border-color: var(--navy); }
+.pick[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.pick[aria-pressed=true]::before { content: "✓ "; color: var(--yellow); font-weight: 700; }
+.pick[aria-pressed=true] small { color: #c9d4e3; }
+.pick:focus-visible, .modes button:focus-visible, .tries button:focus-visible, .fold > summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.tries button:focus-visible { outline-color: var(--yellow); }
+.pick-more > summary { justify-content: flex-start; color: var(--blue); font-size: 14px; min-height: 40px; }
+#pickSug { margin-top: 8px; }
+#tapPane .hint { margin: 0 0 8px; color: var(--muted); font-size: 14px; }
+
+/* the grade tile: the logo's badge, colored by the grade */
+.gpa .letter { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: #fff; font-weight: 700; font-size: 16px; line-height: 1; }
+.gpa { font-size: 16px; font-weight: 600; }
+.gpa i { display: none; }
+a.rmp:not(.big) { background: none; color: var(--blue); font-weight: 500; padding: 0; text-decoration: underline; text-underline-offset: 2px; }
+a.rmp.big { font-weight: 600; border-radius: 10px; padding: 10px 16px; }
+th, .dd-group, .d-kicker { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; }
+.stat .num { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fold > summary { min-height: 28px; }
+.fold > summary::after, .req > summary::after, .caret { font-size: 16px; }
+.report-line { margin: 16px 0 0; font-size: 13px; }
+.report-line a, #reportLink { color: var(--muted); }
+#reportLink { margin-left: 12px; font-size: 13px; }
+
+@media (max-width: 640px) {
+  .card { padding: 16px; }
+  .top { padding: 16px 0 24px; }
+  .find { margin-top: 24px; }
+  .find h2 { font-size: 28px; }
+  .modes { display: flex; } .modes button { flex: 1; }
+  a.rmp:not(.big) { padding: 4px 0; margin: 0 0 0 8px; }
+}
+
+a.rmp:not(.big) { box-shadow: none; }
+input::placeholder { font-weight: 400; }
+label input { font-weight: 400; }
+main > .setup, main > .find-results { margin-top: 0; }
+@media (max-width: 640px) {
+  /* the class list is long, so the button stays in reach while tapping */
+  .setup.tapping .paste-actions { position: sticky; bottom: 0; z-index: 5; margin: 16px -16px 0; padding: 12px 16px; background: #fff; border-top: 1px solid var(--line); }
+}
+
+/* ---- suggested classes for the coming quarters, and the highest-graded GE list (same rows) */
+.q-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.q-head h2 { margin: 0; }
+#quarter .hint { margin: 8px 0 0; }
+.modes button[aria-pressed=true] { background: #fff; color: var(--navy); box-shadow: 0 1px 2px rgba(24, 43, 73, .1); }
+.q-col h3 { margin: 24px 0 0; font-size: 18px; color: var(--navy); }
+.q-sum { margin: 4px 0 8px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.q-col ul, #findOut ul { list-style: none; margin: 0; padding: 0; }
+.q-row { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; padding: 12px 0; border-top: 1px solid rgba(24, 43, 73, .08); }
+.q-row .letter { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: #fff; font-weight: 700; font-size: 16px; }
+.q-main small { color: var(--muted); font-size: 13px; }
+.q-name, .q-for, .q-prof { display: block; font-size: 14px; line-height: 1.45; }
+.q-for { color: var(--navy); font-weight: 500; }
+.q-prof { color: var(--muted); font-size: 13px; }
+.q-act { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.q-act .link { min-height: 28px; font-size: 13px; }
+.q-later { margin-top: 12px; border-top: 1px solid rgba(24, 43, 73, .08); padding-top: 12px; }
+.q-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+.q-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 16px; font-size: 13px; color: var(--muted); }
+.q-copy { font: inherit; font-size: 14px; font-weight: 600; color: var(--navy); background: var(--soft); border: 0; border-radius: 10px; padding: 10px 16px; min-height: 40px; cursor: pointer; }
+.q-copy:hover { background: #e0e5ec; }
+.q-copy:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (max-width: 640px) { .q-cols { grid-template-columns: 1fr; } }
+.modes button { white-space: nowrap; }
+
+/* ---- readability and tap size */
+:root { --good: #145c38; }
+em.recent-tag { color: #145c38; }
+.ptable tr.stale td { opacity: 1; }
+.row-btn { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.row-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+#error { flex-basis: 100%; margin: 0; }
+.find-results .legend { margin: 0 0 8px; }
+.top .tagline { max-width: 60ch; }
+@media (max-width: 640px) {
+  .ptable .hist table { display: table; width: 100%; }
+  .ptable .hist tbody { display: table-row-group; width: auto; }
+  .ptable .hist tr { display: table-row; }
+  .ptable a.rmp:not(.big), button.link, .site-foot .link { display: inline-flex; align-items: center; min-height: 44px; }
+  .privacy-close button { min-width: 44px; min-height: 44px; }
+  .q-act { gap: 0; }
+}
+/* the slogan is the brand: heaviest thing on the page */
+.top .find h2 { font-weight: 850; font-size: clamp(34px, 6vw, 56px); line-height: 1.03; letter-spacing: -.035em; text-wrap: balance; }
+em.teaching, em.prereq, .recent-tag { white-space: nowrap; }
+#quarter { margin-bottom: 16px; }
+input[type=number] { display: block; width: 100%; margin-top: 6px; padding: 9px 10px; font: inherit; border: 1px solid #b9c3cf; border-radius: 7px; background: #fff; color: var(--ink); min-height: 44px; }
+.visa { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: -4px 0 16px; font-size: 14.5px; cursor: pointer; }
+.visa input { width: 18px; height: 18px; margin: 0; flex: none; }
+@media (max-width: 640px) { input[type=number] { font-size: 16px; } }

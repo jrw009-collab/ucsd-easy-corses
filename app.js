@@ -1,6 +1,5 @@
-import * as pdfjs from './vendor/pdf.min.mjs';
-import { enhanceAll, enhanceSelect } from './dropdown.js?v=01f12c62';
-import * as sched from './schedule.js?v=01f12c62';
+import { enhanceAll, enhanceSelect } from './dropdown.js?v=01f68d26';
+import * as sched from './schedule.js?v=01f68d26';
 
 // "Plan next quarter" (pasting TSS listings, weekly grid, confirmed-offered badges) is switched off for now
 // at jackson's request (2026-12-18). Set to true and un-hide #sched in index.html to bring it back.
@@ -9,13 +8,14 @@ const isOffered = (code) => SCHEDULE_ON && sched.isOffered(code);
 const teaches = (code, prof) => SCHEDULE_ON && sched.teaches(code, prof);
 const hasOfferings = () => SCHEDULE_ON && sched.hasOfferings();
 const offeredTerm = () => sched.offeredTerm();
-pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const state = { reqs: null, grades: {}, titles: {}, transcript: null, ui: {}, prereqs: {}, have: null };
+const state = { reqs: null, grades: {}, titles: {}, transcript: null, ui: {}, prereqs: {}, catalog: {}, have: null };
 const marks = JSON.parse(localStorage.getItem('planner.marks') || '{}');
+let picked = new Set(); // classes tapped in step 2, kept only in this browser
+try { picked = new Set(JSON.parse(localStorage.getItem('planner.picked') || '[]')); } catch (e) { /* unreadable: start empty */ }
 
 // ---- professors to avoid: a private list kept only in this browser. Never sent anywhere, never in a share link.
 const AVOID_KEY = 'planner.avoid';
@@ -33,6 +33,9 @@ function saveAvoid() {
 // ------------------------------------------------------------ transcript
 
 async function pdfLines(file) {
+  // loaded only when someone uploads a PDF, so it doesn't slow the page down for everyone else
+  const pdfjs = await import('./vendor/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
   const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
   const lines = [];
   for (let p = 1; p <= doc.numPages; p++) {
@@ -234,6 +237,10 @@ function buildPool(t, extraText) {
       pool.push({ code, title: state.titles[code] || '', units: 0, grade: '', term: 'Added by you', status: 'ip', source: 'extra' });
     }
   }
+  // tapped classes carry no grade; units come from the catalog (4 if it gives a range), so totals are shown as an estimate
+  for (const code of picked) {
+    if (!pool.some((c) => c.code === code)) pool.push({ code, title: state.titles[code] || '', units: (state.catalog[code] || [])[1] || 4, grade: '', term: 'Tapped', status: 'ip', source: 'picked' });
+  }
   pool.forEach((c) => (c.usedFor = []));
   return pool;
 }
@@ -285,6 +292,70 @@ function apGrants(college, t, major) {
   }
   for (const [id, cap] of Object.entries(college.apCaps || {})) if (credit[id] > cap) credit[id] = cap;
   return { credit, notes, charted };
+}
+
+// ---- how the student started: transfers owe a different GE list, F-1/J-1 students don't owe American History.
+// Remaining courses are from each college's own transfer page and the catalog, read December 2026.
+const isTransfer = () => $('path').value !== '';
+const any = (id, name, courses, note) => ({ id, name, type: 'choose', count: 1, courses, note });
+const inOrder = (id, name, courses, note) => ({ id, name, type: 'all', courses, note });
+const byHand = (id, name, note) => ({ id, name, type: 'manual', note });
+const upperOutside = (id, name, note) => ({ id, name, type: 'choose', count: 1, outsideMajor: true, anyRanges: [{ lo: 100, hi: 198 }], note });
+const DOC170 = inOrder('tr-doc', 'Marshall writing (DOC 170)', ['DOC 170'], 'DOC 170 is for transfers admitted fall 2026 or later. If you came earlier, another approved significant-writing course can count, so ask Marshall advising.');
+const WCWP100 = inOrder('tr-wcwp', 'Warren transfer writing', ['WCWP 100'], 'Letter grade, taken at UCSD.');
+const SYN100 = inOrder('tr-syn', 'Synthesis', ['SYN 100'], 'Transfers take only SYN 100, for a letter grade.');
+const CCE = inOrder('tr-cce', 'Critical Community Engagement', ['CCE 110', 'CCE 120'], 'Both at UCSD, for a letter grade.');
+const MMW = any('tr-mmw', 'Making of the Modern World', ['MMW 122', 'MMW 121', 'MMW 121R'], 'One course, letter grade.');
+const HUM100 = inOrder('tr-hum', 'Revelle transfer humanities', ['HUM 100'], 'Letter grade.');
+/** keep(...) picks requirements the college already lists; change(...) adjusts one. */
+const TRANSFER = {
+  REV: {
+    done: (g) => [HUM100, g('rev-calc'), g('rev-math'), { ...g('rev-bcp'), count: 2, note: 'Two courses from different areas: biology, chemistry or physics. May be P/NP.' }, { ...g('rev-ns'), count: 1, name: 'Natural science: one more', note: 'One more from the approved list. May be P/NP.' }],
+    not: (g, all) => [HUM100, ...all.filter((q) => q.id !== 'rev-hum')],
+    note: 'Revelle still asks IGETC and Cal-GETC transfers for math and science. With Cal-GETC you also need two language courses unless your certification covers language. If another UC certified your GE, only HUM 100 is left.',
+  },
+  MUIR: { done: () => [any('tr-mcwp', 'Muir transfer writing', ['MCWP 125', 'MCWP 125R'], 'Letter grade. Take it in your first three quarters, while you get first-pass enrollment.')], not: (g, all) => all, note: '' },
+  TMC: {
+    done: () => [DOC170, upperOutside('tr-db', 'Disciplinary Breadth', 'One 4-unit upper-division course outside your major.')],
+    not: (g, all) => [...all.filter((q) => q.id !== 'tmc-db'), DOC170, upperOutside('tr-db', 'Disciplinary Breadth', 'One 4-unit upper-division course outside your major.')], note: '',
+  },
+  WARR: {
+    done: () => [WCWP100, upperOutside('tr-ud', 'One upper-division course outside your major', '4 units, unrelated to your major. May be P/NP.')],
+    not: (g) => [WCWP100, g('warr-fs'), g('warr-p1'), g('warr-p2')], note: '',
+  },
+  ERC: {
+    done: () => [MMW], not: (g, all) => [MMW, ...all.filter((q) => !['mmw', 'udw', 'region'].includes(q.id)), { ...g('region'), count: 2, minUpper: 2, note: 'Two upper-division courses from one region.' }],
+    note: 'ERC\'s page doesn\'t say clearly whether transfers with IGETC also owe two upper-division regional courses. Ask ERC advising. With Cal-GETC you may also need a language course.',
+  },
+  SIX: { done: (g) => [{ ...g('six-cat125'), courses: ['CAT 125', 'CAT 125R'] }, g('six-elr')], not: (g, all) => all.filter((q) => q.id !== 'six-cat'), note: 'CAT 125 needs 90 units completed first.' },
+  SEV: { done: (g) => [SYN100, g('sev-hi')], not: (g, all) => [SYN100, ...all.filter((q) => q.id !== 'sev-syn')], note: '' },
+  EIGHTH: { done: () => [CCE], not: (g, all) => [CCE, byHand('tr-writing', 'Two college writing courses', 'Usually done at your previous college. Mark as done once they show on your degree audit.'), ...all.filter((q) => q.id !== 'e8-cce')], note: '' },
+};
+/** The chosen college, with the GE list that fits how the student started. */
+function getCollege() {
+  const c = state.reqs && state.reqs.colleges.find((x) => x.id === $('college').value);
+  const kind = $('path').value;
+  if (!c || !kind) return c;
+  const rule = TRANSFER[c.id];
+  const requirements = rule[kind]((id) => c.requirements.find((q) => q.id === id), c.requirements);
+  requirements.forEach(indexReq);
+  return { ...c, requirements };
+}
+/** University requirements that apply: transfers have met Entry Level Writing and are exempt from the climate course. */
+const univReqs = () => state.reqs.university.filter((q) => !(isTransfer() && ['elwr', 'ccer'].includes(q.id)) && !($('visa').checked && q.id === 'ahi'));
+const transferUnits = (t) => (isTransfer() && !t.transfers.length ? Math.max(0, Math.min(200, +$('trUnits').value || 0)) : 0);
+function studentNotes(college, major) {
+  const notices = []; const notes = [];
+  if (isTransfer()) {
+    notices.push(`Showing the ${college.name} GE list for transfers${$('path').value === 'done' ? ' whose GE is certified' : ' without full GE certification'}. In step 2, tap the UCSD version of each class you've transferred so it counts for your major.`);
+    if (TRANSFER[college.id].note) notes.push(TRANSFER[college.id].note);
+    if ($('path').value === 'not') notes.push('Community college classes can fill these GEs. Your degree audit shows which ones did, so use "Mark as done" for those.');
+    notes.push('If your certification is missing one or two areas, you still owe those areas too.', 'Transfers have already met Entry Level Writing and don\'t need the climate change course, so both are left out here. DEI still applies, and a community college course can count for it.', 'Community college credit is capped at 105 quarter units. Your last 45 units need at least 35 taken at UCSD.');
+    if (major.undeclared) notes.push('UCSD admits transfers into a major, so pick the one you were admitted to for a full plan.');
+  }
+  if ($('visa').checked) notices.push('On an F-1 or J-1 visa: stay at 12 units or more every fall, winter and spring, and count at most one fully remote class toward the 12. Talk to the international office before dropping below.');
+  if ($('visa').checked) notes.push('American History is waived for F-1 and J-1 students, so it\'s left out here. Ask your college how it\'s waived, and tell them if your visa may change before you graduate.');
+  return [notices, notes];
 }
 
 function evaluate(major, minor, college, t, pool) {
@@ -357,9 +428,10 @@ function evaluate(major, minor, college, t, pool) {
       return { req, have: done ? 1 : 0, need: done ? 0 : 1, got: [], ap: [], count: 1, marked: done };
     }
     if (req.type === 'units' || req.type === 'upperUnits') {
-      const passed = pool.filter((c) => c.status === 'letter' || c.status === 'pass');
-      let units = passed.filter((c) => c.source === 'ucsd' && (req.type === 'units' || isUpper(c.code))).reduce((s, c) => s + c.units, 0);
+      const passed = pool.filter((c) => c.status === 'letter' || c.status === 'pass' || c.source === 'picked');
+      let units = passed.filter((c) => (c.source === 'ucsd' || c.source === 'picked') && (req.type === 'units' || isUpper(c.code))).reduce((s, c) => s + c.units, 0);
       for (const tr of t.transfers) if (req.type === 'units' || tr.level === 'UD') units += tr.units;
+      if (req.type === 'units') units += transferUnits(t);
       return { req, have: units, need: Math.max(0, req.count - units), got: [], ap: [], count: req.count, isUnits: true };
     }
     if (req.type === 'region') {
@@ -405,8 +477,10 @@ function evaluate(major, minor, college, t, pool) {
     got.forEach((c) => { if (!req.overlapOk) geUsed.add(c); c.usedFor.push(req.name); });
     return { ...result(req, got, apN), ap: ap.notes[req.id] || [] };
   };
-  out.ge = college.requirements.map(evalGE);
-  out.univ = state.reqs.university.map(evalGE);
+  // Warren: B.S. engineering majors do Area Studies (three courses, two upper-division) instead of six
+  const engineer = college.id === 'WARR' && /B\.S\./.test(major.name) && (major.subjects || []).some((s) => ['MAE', 'SE', 'ECE', 'BENG', 'NANO', 'CENG'].includes(s));
+  out.ge = college.requirements.map((q) => evalGE(engineer && /^warr-p[12]$/.test(q.id) ? { ...q, count: 3, minUpper: 2 } : q));
+  out.univ = univReqs().map(evalGE);
   return out;
 }
 
@@ -544,6 +618,8 @@ function mixBar(d, wide) {
   return `<span class="mix${wide ? ' wide' : ''}" title="${tip}">${segs}</span>`;
 }
 
+// white text on every color except gold, where it's too faint
+const gradeTile = (g) => `<span class="letter" style="background:${colorFor(g)}${colorFor(g) === '#c69214' ? ';color:#182b49' : ''}">${letterFor(g)}</span>`;
 function historyHTML(r) {
   const body = r.h.map(([term, g, n, src, d]) => `
     <tr><td>${esc(term)}</td><td class="num"><b>${g.toFixed(2)}</b></td><td class="num">${n.toLocaleString()}</td>
@@ -573,7 +649,7 @@ function prereqInfo(code) {
   if (!p) return null;
   const have = state.have;
   const missing = have ? p.all.filter((g) => !g.some((c) => have.has(c))) : null;
-  return { groups: p.all, soft: !!p.soft, missing };
+  return { groups: p.all, soft: !!p.soft, ask: !!p.ask, missing };
 }
 const orList = (g) => g.join(' or ');
 
@@ -585,16 +661,20 @@ function rmpURL(name) {
   const first = rest.split(/\s+/)[0] || '';
   return `https://www.ratemyprofessors.com/search/professors/${RMP_SCHOOL}?q=${encodeURIComponent(`${first} ${last}`.trim())}`;
 }
-const rmpLink = (name, big) => `<a class="rmp${big ? ' big' : ''}" href="${esc(rmpURL(name))}" target="_blank" rel="noopener noreferrer" title="Search Rate My Professors for ${esc(name)} (opens their site in a new tab)"><span aria-hidden="true">★</span> ${big ? 'Read reviews on Rate My Professors' : 'Reviews'} ↗</a>`;
+const rmpLink = (name, big) => `<a class="rmp${big ? ' big' : ''}" href="${esc(rmpURL(name))}" target="_blank" rel="noopener noreferrer" title="Search Rate My Professors for ${esc(name)} (opens their site in a new tab)">${big ? 'Read reviews on Rate My Professors' : 'Reviews'} ↗</a>`;
 function prereqTag(code) {
   const p = prereqInfo(code);
-  if (!p || !p.missing || !p.missing.length) return '';
+  if (!p) return '';
+  if (p.ask && !(p.missing || []).length) return '<em class="prereq" title="The catalog says you need the department\'s or instructor\'s approval.">needs approval</em>';
+  if (!p.missing) return p.groups.length ? `<em class="prereq" title="${esc(`Needs ${p.groups.map(orList).join(', and ')} first. Add your classes in step 2 to check this.`)}">has prereqs</em>` : '';
+  if (!p.missing.length) return '';
   const tip = `${p.soft ? 'May need' : 'Needs'} ${p.missing.map(orList).join(', and ')} first. ${p.missing.length === 1 ? 'That isn\'t' : 'Those aren\'t'} in your record or your classes added above. ${p.soft ? 'The catalog wording leaves room (an equivalent class, an AP score, or instructor consent may count). ' : ''}Check the catalog before enrolling.`;
   return `<em class="prereq" title="${esc(tip)}">${p.soft ? 'check prereqs' : 'missing prereq'}</em>`;
 }
 function prereqBlock(code) {
   const p = prereqInfo(code);
   if (!p) return '<div class="prq"><span class="d-sub">Prerequisites <span class="prq-good">none listed</span></span></div>';
+  if (!p.groups.length) return '<div class="prq"><span class="d-sub">Prerequisites <span class="prq-warn">needs approval</span></span></div>';
   const chips = p.groups.map((g) => {
     const state_ = !p.missing ? 'unk' : p.missing.includes(g) ? 'miss' : 'ok';
     return `<span class="prq-chip ${state_}">${state_ === 'ok' ? '✓ ' : state_ === 'miss' ? '! ' : ''}${esc(orList(g))}</span>`;
@@ -701,10 +781,10 @@ function tableHTML(rows, limit) {
     rowStore.set(id, r);
     const aNote = r.d ? `${r.a}% A` : '';
     return `${sep}
-    <tr class="prow${teaches(r.code, r.p) ? ' hot' : ''}${rec ? ' recent' : ' stale'}${av ? ' avoided' : ''}" style="--i:${Math.min(i, 12)}" data-id="${id}" tabindex="0" title="Click for class and professor details">
-      <td class="course"><b>${esc(r.code)}</b>${isOffered(r.code) ? `<em class="offered" title="Confirmed: you pasted it from the TSS Schedule of Classes">${esc(offeredTerm())}</em>` : usuallyOffered(r.code) ? `<em class="usual" title="A guess from past terms: this class ran in ${usualCount(r.code)} of ${esc(pastSameSeason().join(', '))}. Not the real schedule; check TSS.">${esc(usualLabel())}</em>` : ''}${prereqTag(r.code)}<span>${esc(state.titles[r.code] || '')}</span></td>
+    <tr class="prow${teaches(r.code, r.p) ? ' hot' : ''}${rec ? ' recent' : ' stale'}${av ? ' avoided' : ''}" style="--i:${Math.min(i, 12)}" data-id="${id}">
+      <td class="course"><button type="button" class="row-btn" aria-expanded="false" aria-label="${esc(r.code)}, ${esc(r.p)}, details"><b>${esc(r.code)}</b></button>${isOffered(r.code) ? `<em class="offered" title="Confirmed: you pasted it from the TSS Schedule of Classes">${esc(offeredTerm())}</em>` : usuallyOffered(r.code) ? `<em class="usual" title="A guess from past terms: this class ran in ${usualCount(r.code)} of ${esc(pastSameSeason().join(', '))}. Not the real schedule; check TSS.">${esc(usualLabel())}</em>` : ''}${prereqTag(r.code)}<span>${esc(state.titles[r.code] || '')}</span></td>
       <td>${esc(r.p)} ${av ? '<em class="avoid-tag" title="On your private avoid list">Avoiding</em> ' : ''}${rmpLink(r.p)}${teaches(r.code, r.p) ? `<em class="teaching">Teaching ${esc(offeredTerm())}</em>` : profSeason(r) ? `<em class="usual-prof" title="This professor taught it in ${esc(profSeason(r))}. A guess, not the real schedule.">taught ${esc(profSeason(r))}</em>` : ''}</td>
-      <td><span class="gpa">${r.g.toFixed(2)}<span class="letter">${letterFor(r.g)}</span><i><b style="width:${Math.max(4, Math.min(100, ((r.g - 1.5) / 2.5) * 100))}%;background:${colorFor(r.g)}"></b></i></span></td>
+      <td><span class="gpa">${gradeTile(r.g)}${r.g.toFixed(2)}<i><b style="width:${Math.max(4, Math.min(100, ((r.g - 1.5) / 2.5) * 100))}%;background:${colorFor(r.g)}"></b></i></span></td>
       <td>${mixBar(r.d)}<span class="anote">${aNote}</span></td>
       <td class="num">${r.n.toLocaleString()}</td>
       <td class="num">${r.t}</td>
@@ -712,7 +792,7 @@ function tableHTML(rows, limit) {
     </tr>`;
   }).join('');
   return `<div class="tbl-wrap"><table class="ptable">
-    <thead><tr><th>Class</th><th>Professor</th><th title="Average grade this professor gave letter-graded students in this class. It does not measure workload or teaching quality.">Avg GPA given</th><th title="Share of A, B, C, D, F and W (withdrew) grades across every term this professor taught it">Grade mix</th><th class="num" title="Letter-graded students behind the average">Students</th><th class="num" title="Terms this professor taught the class (sections under 10 students are left out)">Terms</th><th title="The most recent term with grade data">Last taught</th></tr></thead>
+    <thead><tr><th>Class</th><th>Professor</th><th title="Average grade this professor gave letter-graded students in this class, all years. It does not measure workload or teaching quality.">Average, all years</th><th title="Share of A, B, C, D, F and W (withdrew) grades across every term this professor taught it">Grade mix</th><th class="num" title="Letter-graded students behind the average">Students</th><th class="num" title="Terms this professor taught the class (sections under 10 students are left out)">Terms</th><th title="The most recent term with grade data">Last taught</th></tr></thead>
     <tbody>${body}</tbody></table></div>`;
 }
 
@@ -721,6 +801,7 @@ function toggleHistory(tr) {
   if (next && next.classList.contains('hrow')) {
     next.remove();
     tr.classList.remove('open');
+    tr.querySelector('.row-btn').setAttribute('aria-expanded', 'false');
     return;
   }
   const r = rowStore.get(+tr.dataset.id);
@@ -730,17 +811,13 @@ function toggleHistory(tr) {
   row.innerHTML = `<td colspan="7">${detailsHTML(r)}${historyHTML(r)}</td>`;
   tr.after(row);
   tr.classList.add('open');
+  tr.querySelector('.row-btn').setAttribute('aria-expanded', 'true');
 }
 
 document.addEventListener('click', (e) => {
   if (e.target.closest('a')) return; // links (like Rate My Professors) open without toggling the row
   const tr = e.target.closest('tr.prow');
   if (tr) toggleHistory(tr);
-});
-document.addEventListener('keydown', (e) => {
-  if (e.target.closest && e.target.closest('a')) return;
-  const tr = e.target.closest && e.target.closest('tr.prow');
-  if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleHistory(tr); }
 });
 
 function courseAverage(code) {
@@ -752,9 +829,10 @@ function courseAverage(code) {
 }
 
 function chips(list, cls = '') {
-  return list.map((c) => `<span class="chip ${c.status === 'ip' ? 'ip' : cls}">${esc(c.code)}${c.status === 'ip' ? ' (in progress)' : c.grade ? ' · ' + esc(c.grade) : ''}</span>`).join('');
+  return list.map((c) => `<span class="chip ${c.status === 'ip' ? 'ip' : cls}">${esc(c.code)}${c.source === 'picked' ? '' : c.status === 'ip' ? ' (in progress)' : c.grade ? ' · ' + esc(c.grade) : ''}</span>`).join('');
 }
 
+const cantTell = (r) => r.need > 0 && !r.marked && (r.req.type === 'manual' || (r.req.type === 'event' && r.unknown));
 function renderReq(res, pool, container, major) {
   const { req } = res;
   const ui = (state.ui[req.id] = state.ui[req.id] || { all: false, q: '', level: 'any' });
@@ -766,12 +844,13 @@ function renderReq(res, pool, container, major) {
 
   const progress = res.info ? '' : res.isUnits ? `${res.have} of ${res.count} units` : `${res.have} of ${res.count} done`;
   const pill = res.info ? '<span class="pill info">Browse</span>' : done ? `<span class="pill done">${res.marked ? 'Marked done' : 'Complete'}</span>`
+    : cantTell(res) ? '<span class="pill info">Check yourself</span>'
     : `<span class="pill need">${res.isUnits ? res.need + ' units to go' : res.need + ' to go'}</span>`;
   const frac = res.info ? null : Math.min(1, res.count ? (res.marked ? 1 : res.have / res.count) : 0);
   const gotNames = [...res.got.map((c) => c.code), ...res.ap];
   let sub = res.info ? 'Browse classes and professors' : res.marked ? 'Marked done by you'
     : gotNames.length ? `Counted: ${gotNames.slice(0, 4).join(', ')}${gotNames.length > 4 ? ` +${gotNames.length - 4} more` : ''}`
-      : done ? 'Satisfied' : 'Nothing counted yet';
+      : done ? 'Satisfied' : res.isUnits ? (res.have ? 'From the classes you added' : 'No units added yet') : 'Nothing counted yet';
   if (req.type === 'region' && res.chosen && !res.marked) sub = `${res.chosen.region.name}${req.id === 'region' && !$('region').value ? ' (closest so far)' : ''}. ${sub}`;
   const tone = res.info ? 'info' : done ? 'done' : res.have > 0 ? 'part' : 'none';
   el.classList.add(`r-${tone}`);
@@ -864,8 +943,8 @@ function renderReq(res, pool, container, major) {
         if (hidden) h += `<p class="nodata avoid-note">Hiding ${hidden} row${hidden === 1 ? '' : 's'} for professors on your avoid list.</p>`;
         if (older.length) {
           const nOld = new Set(older.map((r) => r.code)).size;
-          h += `<p class="nodata">${nOld} more class${nOld === 1 ? '' : 'es'} only ${nOld === 1 ? 'has' : 'have'} grade data from before ${$('since').value || 'the chosen year'}. `
-            + `They may not be offered often, and those professors may have left, so check the Schedule of Classes:</p>`
+          h += `<p class="nodata">${nOld} more class${nOld === 1 ? '' : 'es'} only ${nOld === 1 ? 'has' : 'have'} grade data ${+$('since').value ? `from before ${$('since').value}` : 'outside your filters'}. `
+            + `${nOld === 1 ? 'It' : 'They'} may not be offered often, and those professors may have left, so check the Schedule of Classes:</p>`
             + tableHTML(older, ui.all ? older.length : 5);
         }
         if (without.length) {
@@ -889,15 +968,25 @@ function renderReq(res, pool, container, major) {
     }
     draw();
   }
+  const rep = reportURL(`${major.name}: ${req.name}`);
+  if (rep) body.insertAdjacentHTML('beforeend', `<p class="report-line"><a class="link" href="${esc(rep)}" target="_blank" rel="noopener noreferrer">Something wrong here?</a></p>`);
   container.appendChild(el);
+}
+
+// ---- "Report a mistake": an email address or a form link from <meta name="report-to">; empty hides it
+function reportURL(where) {
+  const to = document.querySelector('meta[name="report-to"]').content.trim();
+  if (!to) return '';
+  if (/^https:\/\//.test(to)) return to;
+  return `mailto:${to}?subject=${encodeURIComponent('EasyA mistake')}&body=${encodeURIComponent(`Where: ${where}\nWhat's wrong: `)}`;
 }
 
 function render() {
   const t = state.transcript;
-  if (!t || !state.reqs) return;
+  if (!t || !state.reqs || !state.gradesReady) return; // init() renders once the grade data is in
   const major = state.reqs.majors.find((m) => m.id === $('major').value);
   const minor = state.reqs.minors.find((m) => m.id === $('minor').value) || null;
-  const college = state.reqs.colleges.find((c) => c.id === $('college').value);
+  const college = getCollege();
   if (!major || !college) {
     $('results').hidden = true;
     $('error').textContent = `Pick your ${!major && !college ? 'major and college' : !major ? 'major' : 'college'} in step 1 first.`;
@@ -913,32 +1002,38 @@ function render() {
   $('results').hidden = false;
   saveProgress();
   $('majorName').textContent = major.name;
+  $('majorBlock').hidden = !!major.undeclared;
   $('collegeName').textContent = college.name;
   $('minorBlock').hidden = !minor;
   if (minor) $('minorName').textContent = minor.name;
 
-  const notices = [];
+  const [notices, notes] = studentNotes(college, major);
   if (!t.courses.length && t.source !== 'none') notices.push(t.source === 'tss'
     ? 'No classes were found in the pasted text. On the TSS Academic History page, use "By Quarter", select the whole page (Cmd+A or Ctrl+A), copy, and paste it again.'
     : 'No classes were found in this PDF. Make sure it is the Academic History PDF from TritonLink.');
+  if (major.undeclared) notes.push('No major yet: your suggestions mix GEs with classes that many majors ask for. When you\'re weighing a major, pick it in step 1 to see what it would take. Your classes stay put.');
   if (major.generic) {
     notices.push(`A full checklist for ${major.name} isn't built yet. The major section ranks professors by the average grade they've given in ${major.subjects.join(', ') || 'your department'} and counts your upper-division courses there. Your GE, minor and university requirements are checked in full.`);
   }
-  if (t.major && !new RegExp(major.transcriptMatch, 'i').test(t.major)) {
+  if (t.major && !major.undeclared && !new RegExp(major.transcriptMatch, 'i').test(t.major)) {
     notices.push(`Your transcript lists your major as "${t.major}". This plan checks you against ${major.name}, as selected above. If you have not officially declared it, the department has to approve the change.`);
   }
   if (t.college && !new RegExp(college.transcriptMatch, 'i').test(t.college)) {
     notices.push(`Your transcript lists your college as "${t.college}", which differs from the college selected above.`);
   }
   if ((t.ap || []).length && !(college.apChart || []).length) {
-    notices.push(`AP exams that map to a course here (like AP Chemistry to CHEM 4) are counted as that course. ${college.name}'s AP chart for other exams isn't loaded yet, so use "Mark as done" for any GE your AP scores cleared.`);
+    notes.push(`AP exams that map to a course here (like AP Chemistry to CHEM 4) are counted as that course. ${college.name}'s AP chart for other exams isn't loaded yet, so use "Mark as done" for any GE your AP scores cleared.`);
   }
-  if ((t.ap || []).length && college.apNote) notices.push(college.apNote);
-  (college.notes || []).forEach((n) => notices.push(n));
-  (major.notes || []).forEach((n) => notices.push(n));
-  $('notices').innerHTML = notices.map((n) => `<div class="notice">${esc(n)}</div>`).join('');
+  if ((t.ap || []).length && college.apNote) notes.push(college.apNote);
+  (college.notes || []).forEach((n) => notes.push(n));
+  (major.notes || []).forEach((n) => notes.push(n));
+  // problems with what was entered stay in view; background notes about the college and major fold away
+  $('notices').innerHTML = notices.map((n) => `<div class="notice">${esc(n)}</div>`).join('')
+    + (notes.length ? `<details class="fold plan-notes"><summary>Notes about your major and college (${notes.length})</summary><ul>${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>` : '');
 
-  const counted = (list) => list.filter((r) => !r.isUnits && !r.info);
+  // things no pasted history can show (like American History) aren't counted as classes left
+  const counted = (list) => list.filter((r) => !r.isUnits && !r.info && !cantTell(r));
+  const toCheck = [...res.major, ...res.minor, ...res.ge, ...res.univ].filter(cantTell).length;
   const left = (list) => counted(list).reduce((s, r) => s + Math.max(0, r.need), 0);
   const total = (list) => counted(list).reduce((s, r) => s + r.count, 0);
   const units = res.univ.find((r) => r.req.type === 'units');
@@ -947,17 +1042,19 @@ function render() {
   const majorList = [...res.major, ...res.minor];
   const geList = [...res.ge, ...res.univ];
   $('summary').innerHTML =
-    stat(`${left(majorList)} <small>of ${total(majorList)}</small>`, minor ? 'major and minor classes left' : 'major classes left', 1 - left(majorList) / (total(majorList) || 1)) +
-    stat(`${left(geList)} <small>of ${total(geList)}</small>`, 'GE and university requirements left', 1 - left(geList) / (total(geList) || 1)) +
-    stat(`${units.have} <small>/ ${units.count}</small>`, 'total units', units.have / units.count) +
+    (major.undeclared && !minor ? '' : stat(`${left(majorList)} <small>of ${total(majorList)}</small>`, major.undeclared ? 'minor classes left' : minor ? 'major and minor classes left' : 'major classes left', 1 - left(majorList) / (total(majorList) || 1))) +
+    stat(`${left(geList)} <small>of ${total(geList)}</small>`, `GE and university classes left${toCheck ? `, plus ${toCheck} to check yourself` : ''}`, 1 - left(geList) / (total(geList) || 1)) +
+    stat(`${units.have} <small>/ ${units.count}</small>`, picked.size ? 'total units (estimate)' : 'total units', units.have / units.count) +
     stat(`${upper.have} <small>/ ${upper.count}</small>`, 'upper-division units', upper.have / upper.count);
+
+  drawQuarters([res, pool, major]);
 
   for (const [id, list] of [['majorReqs', res.major], ['minorReqs', res.minor], ['geReqs', res.ge], ['univReqs', res.univ]]) {
     $(id).innerHTML = '';
     list.forEach((r) => renderReq(r, pool, $(id), major));
   }
 
-  const rows = pool.map((c) => `<tr><td>${esc(c.term)}</td><td><b>${esc(c.code)}</b></td><td>${esc(c.title)}</td><td class="num">${c.units ? c.units.toFixed(1) : ''}</td><td>${c.status === 'ip' ? 'in progress' : esc(c.grade)}</td><td>${c.usedFor.length ? c.usedFor.map((u) => `<span class="chip">${esc(u)}</span>`).join('') : '<span class="chip">elective units</span>'}</td></tr>`);
+  const rows = pool.map((c) => `<tr><td>${esc(c.term)}</td><td><b>${esc(c.code)}</b></td><td>${esc(c.title)}</td><td class="num">${c.units ? c.units.toFixed(1) : ''}</td><td>${c.source === 'picked' ? 'taken' : c.status === 'ip' ? 'in progress' : esc(c.grade)}</td><td>${c.usedFor.length ? c.usedFor.map((u) => `<span class="chip">${esc(u)}</span>`).join('') : '<span class="chip">elective units</span>'}</td></tr>`);
   for (const tr of t.transfers) {
     rows.push(`<tr><td>${esc(tr.term)}</td><td><b>${esc(tr.subj)} ${esc(tr.num)}</b></td><td>${esc(tr.title)}${tr.approx ? ' (≈ ' + esc(tr.approx) + ')' : ''}</td><td class="num">${tr.units.toFixed(1)}</td><td>${esc(tr.grade)}</td><td><span class="chip">transfer / AP credit</span></td></tr>`);
   }
@@ -966,11 +1063,318 @@ function render() {
     rows.push(`<tr><td>AP</td><td><b>AP ${esc(a.exam)}</b></td><td>Score ${esc(a.score)}${a.course ? ' (≈ ' + esc(a.course) + ')' : ''}</td><td class="num"></td><td>TR</td><td><span class="chip">AP credit</span></td></tr>`);
   }
   if (!rows.length) {
-    $('transcript').innerHTML = '<p class="empty">No classes yet. Paste your Academic History in step 2, or type classes into "Classes you\'re taking now or plan to take", and they\'ll show here with what each one counts toward.</p>';
+    $('transcript').innerHTML = '<p class="empty">No classes yet. Add them in step 2.</p>';
     return;
   }
   $('transcript').innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>Term</th><th>Class</th><th>Title</th><th class="num">Units</th><th>Grade</th><th>Counted toward</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` +
     (t.events.length ? `<p class="note" style="color:var(--muted);font-size:13px;margin:12px 0 0">Academic events: ${t.events.map(esc).join('; ')}</p>` : '');
+}
+
+// ------------------------------------------------------------ quarter planner: which open requirements to take next, by past grades
+const PLAN_KEY = 'planner.quarter';
+const plan = { units: 16, skip: [] };
+try { Object.assign(plan, JSON.parse(localStorage.getItem(PLAN_KEY) || '{}')); } catch (e) { /* unreadable: defaults */ }
+const savePlan = () => { try { localStorage.setItem(PLAN_KEY, JSON.stringify(plan)); } catch (e) { /* storage blocked */ } };
+const NOT_A_PICK = /honors|independent|directed|special (stud|topic|project)|internship|field (stud|work|exp)|practicum|thesis|apprentice|tutor|seminar|group stud|research (stud|proj)|teaching/i;
+
+/** The next n quarters, e.g. [{s:'WI', name:'Winter 2027'}, ...]; summer is skipped. */
+function comingQuarters(n) {
+  const now = new Date();
+  let s = nextSeason();
+  let y = now.getFullYear() + (s === 'WI' ? 1 : 0);
+  const out = [];
+  while (out.length < n) {
+    out.push({ s, name: `${SEASON_NAME[s]} ${y}` });
+    if (s === 'WI') s = 'SP'; else if (s === 'SP') s = 'FA'; else { s = 'WI'; y += 1; }
+  }
+  return out;
+}
+const pastTerms = {};
+/** The last three terms of one season that have data. */
+function termsOf(season) {
+  if (!pastTerms[season]) {
+    const all = new Set();
+    for (const list of Object.values(state.grades)) for (const r of list) for (const h of r.h) if (h[0].startsWith(season)) all.add(h[0]);
+    pastTerms[season] = [...all].sort((a, b) => termKey(b) - termKey(a)).slice(0, 3);
+  }
+  return pastTerms[season];
+}
+/** What a class has looked like lately: average, and the best-graded professor who taught it in that season. Null = don't suggest it. */
+function suggestable(code, season, minStudents = 40) {
+  const cat = state.catalog[code];
+  if (!cat || cat[1] < 2 || NOT_A_PICK.test(cat[0]) || numOf(code) >= 190 || (numOf(code) >= 87 && numOf(code) <= 99) || /\dH$/.test(code)) return null;
+  const terms = termsOf(season);
+  const rows = (state.grades[code] || []).filter((r) => isRecent(r) && !isAvoided(r.p));
+  const ran = new Set(rows.flatMap((r) => r.h.map((h) => h[0])).filter((t) => terms.includes(t)));
+  const n = rows.reduce((s, r) => s + r.n, 0);
+  if (ran.size < Math.min(2, terms.length) || n < minStudents) return null;
+  const prof = rows.filter((r) => r.n >= 20 && r.h.some((h) => terms.includes(h[0]))).sort((a, b) => b.g - a.g)[0] || null;
+  return { code, name: cat[0], units: cat[1], g: rows.reduce((s, r) => s + r.g * r.n, 0) / n, n, prof, last: prof && prof.h.map((h) => h[0]).filter((t) => terms.includes(t)).sort((a, b) => termKey(b) - termKey(a))[0] };
+}
+// pre-college level: most students clear these with a placement or AP score, which the site can't see
+// language classes depend on the level you speak, so they're only suggested for a language requirement
+const LANGUAGE = /^(CHIN|JAPN|LI[A-Z]{2}(?<!LIGN)|LT(CH|KO|SP|FR|GM|IT|RU|LA|GK)) /;
+const PLACEMENT = new Set(['MATH 2', 'MATH 2B', 'MATH 3B', 'MATH 3C', 'MATH 4C', 'CHEM 4', 'AWP 3']);
+function prereqsMet(code, have, inOrder = false) {
+  const p = state.prereqs[code] || state.prereqs[stripR(code)];
+  return !p || ((!p.ask || inOrder) && p.all.every((g) => g.some((c) => have.has(c) || PLACEMENT.has(c))));
+}
+// parallel versions of the same subject: once you start one, the others mostly repeat it for little or no credit
+const TRACKS = [['MATH 10', 'MATH 20', 'MATH 31'], ['PHYS 1', 'PHYS 2', 'PHYS 4']];
+const trackOf = (code) => { const m = /^([A-Z]+ \d+)[A-Z]+$/.exec(code); const t = m && TRACKS.find((x) => x.includes(m[1])); return t ? { t, mine: m[1] } : null; };
+function wrongTrack(code, have) {
+  const k = trackOf(code);
+  return !!k && [...have].some((c) => { const o = trackOf(c); return o && o.t === k.t && o.mine !== k.mine; });
+}
+// rules the requirement data only has in words: which classes to leave out of suggestions, or which pairs go together
+const LEAVE_OUT = { 'EN30-mgtld': ['MGT 4', 'ECON 4'] };
+const PAIRS = { 'DS25-dom': [['ECON 1', 'ECON 3'], ['COGS 14A', 'COGS 14B'], ['BILD 1', 'BILD 3']] };
+function pairOk(id, code, have) {
+  if (!PAIRS[id]) return true;
+  const started = PAIRS[id].find((p) => p.some((c) => have.has(c)));
+  return started ? started.includes(code) : PAIRS[id].some((p) => p[0] === code);
+}
+/** How many majors ask for each lower-division class: what an undeclared student can take without closing doors. */
+let majorCounts = null;
+function countMajors() {
+  if (majorCounts) return majorCounts;
+  majorCounts = new Map();
+  for (const m of state.reqs.majors) {
+    const codes = new Set(m.requirements.filter((q) => ['all', 'groups', 'choose'].includes(q.type)).flatMap((q) => [...(q.courses || []), ...(q.groups || []).flat()]));
+    for (const c of codes) if (!isUpper(c)) { const e = majorCounts.get(c) || { n: 0, depts: new Set() }; e.n += 1; e.depts.add((m.subjects || [])[0] || m.id); majorCounts.set(c, e); }
+  }
+  return majorCounts;
+}
+/** Open requirements as slots to fill. A "one of each group" requirement becomes one slot per group. */
+function openSlots(res, pool, major) {
+  const slots = [];
+  const named = new Set(major.requirements.filter((r) => r.type === 'all').flatMap((r) => r.courses));
+  const majorSubj = new Set(major.subjects || []);
+  const add = (r, kind) => {
+    const { req } = r;
+    if (['event', 'units', 'upperUnits', 'manual'].includes(req.type) || (r.info ? !major.generic : r.need <= 0)) return;
+    // don't choose a specialization for someone who hasn't started or picked one
+    if (req.type === 'region' && !r.got.length && !(state.ui[req.id] || {}).region && !(req.id === 'region' && $('region').value)) return;
+    let codes = candidates(r, pool, major);
+    if (kind === 'major' && req.type !== 'all') codes = codes.filter((c) => !named.has(c));
+    if (LEAVE_OUT[req.id]) codes = codes.filter((c) => !LEAVE_OUT[req.id].includes(c));
+    if (kind === 'ge') codes = codes.filter((c) => !(isUpper(c) && majorSubj.has(subjOf(c))) || req.overlapOk);
+    const base = { id: req.id, name: r.chosen ? r.chosen.region.name : req.name, kind, must: req.type === 'all' || req.type === 'groups', distinct: !!req.distinctSubjects, subjects: new Set(r.got.map((c) => subjOf(c.code))) };
+    if (req.type === 'groups') {
+      const shared = { left: r.need };
+      for (const g of req.groups) { const cs = codes.filter((c) => g.includes(c)); if (cs.length) slots.push({ ...base, codes: cs, need: 1, shared }); }
+    } else {
+      const order = kind === 'ge' && req.type === 'all' ? req.courses.filter((c) => codes.includes(c)) : null; // college writing sequences go in order
+      slots.push({ ...base, codes, order, need: r.info ? 2 : r.need });
+    }
+  };
+  [...res.major, ...res.minor].forEach((r) => add(r, 'major'));
+  [...res.ge, ...res.univ].forEach((r) => add(r, 'ge'));
+  return slots;
+}
+function buildQuarters(res, pool, major, n = 3) {
+  const have = new Set(pool.filter((c) => c.status !== 'fail').flatMap((c) => [c.code, stripR(c.code)]));
+  let taken = pool.filter((c) => c.status !== 'fail').length + (isTransfer() ? 20 : 0); // transfers arrive ready for upper-division
+  const slots = openSlots(res, pool, major);
+  const core = slots.filter((x) => x.kind === 'major' && x.must).flatMap((x) => x.codes);
+  // undeclared: classes that majors in at least 5 departments ask for, each subject once
+  const tried = new Set();
+  if (major.undeclared) for (const [code, e] of countMajors()) if (e.depts.size >= 5) slots.push({ id: 'explore', name: `${e.n} majors`, kind: 'explore', count: e.depts.size, codes: [code], need: 1, distinct: true, subjects: tried });
+  return comingQuarters(n).map((q) => {
+    // upper-division: the major's after about two quarters, other departments' after a year
+    const options = [];
+    for (const slot of slots) {
+      const codes = slot.order ? slot.order.filter((c) => !have.has(c)).slice(0, 1) : slot.codes;
+      for (const code of codes) {
+        if (have.has(code) || plan.skip.includes(code) || (isUpper(code) && taken < (slot.kind === 'major' ? 8 : 16)) || (LANGUAGE.test(code) && slot.kind === 'ge' && !/lang/.test(slot.id)) || !((isTransfer() && slot.id === 'tr-syn') || prereqsMet(code, have, !!slot.order)) || wrongTrack(code, have) || !pairOk(slot.id, code, have)) continue;
+        const s = suggestable(code, q.s);
+        // required classes get a small push, so the plan doesn't leave the whole core for the end
+        if (s) options.push({ ...s, slot, score: s.g + (slot.must ? 0.2 : 0) });
+      }
+    }
+    options.sort((a, b) => b.score - a.score || b.n - a.n);
+    const chosen = [];
+    let units = 0;
+    const subj = {};
+    // F-1/J-1: only one fully remote class (an R number) counts toward full-time each quarter
+    const remote = (c) => /\dA?[A-Z]?R$/.test(c);
+    const fits = (o) => !($('visa').checked && remote(o.code) && chosen.some((x) => remote(x.code))) && !wrongTrack(o.code, have) && pairOk(o.slot.id, o.code, have) && o.slot.need > 0 && !(o.slot.shared && o.slot.shared.left <= 0) && !have.has(o.code) && (subj[subjOf(o.code)] || 0) < 2
+      && units + o.units <= plan.units + 2 && !(o.slot.distinct && o.slot.subjects.has(subjOf(o.code)));
+    const take = (o) => {
+      chosen.push(o); units += o.units; have.add(o.code); have.add(stripR(o.code));
+      o.slot.need -= 1; if (o.slot.shared) o.slot.shared.left -= 1;
+      o.slot.subjects.add(subjOf(o.code)); subj[subjOf(o.code)] = (subj[subjOf(o.code)] || 0) + 1;
+    };
+    // required things first (the college writing sequence, then a core major class), then the best grades
+    const first = (test) => { const o = options.find((x) => test(x) && fits(x)); if (o) take(o); };
+    first((x) => x.slot.order);
+    const opens = (o) => core.filter((c) => !have.has(c) && ((state.prereqs[c] || {}).all || []).some((g) => g.includes(o.code))).length;
+    const cores = options.filter((x) => x.slot.kind === 'major' && x.slot.must && fits(x)).map((x) => [x, opens(x)]).sort((a, b) => b[1] - a[1]);
+    // the grade leads; how many majors ask for it breaks near ties
+    const wide = options.filter((x) => x.slot.kind === 'explore' && fits(x)).sort((a, b) => (b.g + b.slot.count / 40) - (a.g + a.slot.count / 40));
+    if (wide.length) take(wide[0]);
+    if (cores.length) take(cores[0][0]); // the core class that unlocks the most others
+    if (chosen.filter((x) => x.slot.kind === 'major').length < 2) first((x) => x.slot.kind === 'major');
+    while (units < plan.units - 1 && chosen.length < 6) { const o = options.find((x) => x.slot.kind === 'ge' && fits(x)) || options.find((x) => x.slot.kind !== 'explore' && fits(x)) || options.find(fits); if (!o) break; take(o); }
+    taken += chosen.length;
+    return { ...q, units, classes: chosen, g: units ? chosen.reduce((s, o) => s + o.g * o.units, 0) / units : 0 };
+  });
+}
+const pickRow = (o, swap) => `<li class="q-row">${gradeTile(o.g)}
+  <span class="q-main"><b>${esc(o.code)}</b> <small>${o.units} units</small><span class="q-name">${esc(o.name)}</span><span class="q-for">Counts for ${esc(o.slot.name)}</span>
+  <span class="q-prof">Average ${o.g.toFixed(2)}${o.prof ? `. Highest: ${esc(o.prof.p)}, ${o.prof.g.toFixed(2)} (taught ${esc(o.last)})` : ''}</span></span>
+  <span class="q-act">${swap ? `<button type="button" class="link" data-swap="${esc(o.code)}" aria-label="Swap ${esc(o.code)} for another class">Swap</button>` : ''}<button type="button" class="link" data-look="${esc(o.code)}" aria-label="See professors for ${esc(o.code)}">Professors</button></span></li>`;
+let quarters = [];
+function drawQuarters(args) {
+  if (args) drawQuarters.args = args;
+  const [res, pool, major] = drawQuarters.args;
+  quarters = buildQuarters(res, pool, major);
+  const col = (q, i) => `<div class="q-col"><h3>${esc(q.name)}</h3>${q.classes.length ? `<p class="q-sum">${q.units} units, past average ${q.g.toFixed(2)}</p><ul>${q.classes.map((o) => pickRow(o, !o.slot.order)).join('')}</ul>` : `<p class="empty">${i ? [...res.major, ...res.minor, ...res.ge].some((x) => x.req.type === 'region' && x.need > 0 && !x.got.length && !(state.ui[x.req.id] || {}).region) ? 'Pick your themes or focus areas in the lists below to see more.' : 'Nothing left to suggest here.' : 'No class with recent grades fits what you have left. Check the lists below.'}</p>`}</div>`;
+  $('quarter').innerHTML = `<div class="q-head"><h2 id="quarterTitle">Your suggested classes</h2>
+    <div class="modes" role="group" aria-label="Units each quarter">${[12, 16].map((u) => `<button type="button" data-units="${u}" aria-pressed="${plan.units === u}">${u} units</button>`).join('')}</div></div>
+    <p class="hint">${major.undeclared ? 'GEs you need, plus one class each quarter that many majors ask for' : pool.length ? 'What you still need' : 'Your requirements (add your classes in step 2 to skip what you\'ve done)'}, with the classes that gave the highest grades first.</p>
+    ${col(quarters[0], 0)}<details class="fold q-later"${drawQuarters.open ? ' open' : ''}><summary>Then ${esc(quarters[1].name)} and ${esc(quarters[2].name)}</summary><div class="q-cols">${col(quarters[1], 1)}${col(quarters[2], 2)}</div></details>
+    <div class="q-foot"><button type="button" class="q-copy" id="planCopy">Copy my plan</button>${plan.skip.length ? '<button type="button" class="link" id="planReset">Undo swaps</button>' : ''}<span id="planMsg" aria-live="polite">Saved in this browser.</span></div>
+    <p class="hint">An estimate from past grades, not a promise. Class times and professors come out in TSS each quarter, so check those, prerequisites and your degree audit before you enroll.</p>`;
+}
+function planText() {
+  return `${quarters.filter((q) => q.classes.length).map((q) => `${q.name} (${q.units} units)\n${q.classes.map((o) => `- ${o.code}: ${o.name}, ${o.units} units, for ${o.slot.name}`).join('\n')}`).join('\n\n')}\n\nFrom EasyA. Check it against TSS and your degree audit.`;
+}
+function initQuarters() {
+  $('quarter').addEventListener('toggle', (e) => { if (e.target.classList.contains('q-later')) drawQuarters.open = e.target.open; }, true);
+  $('quarter').addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.units) plan.units = +b.dataset.units;
+    else if (b.dataset.swap) plan.skip.push(b.dataset.swap);
+    else if (b.id === 'planReset') plan.skip = [];
+    else if (b.id === 'planCopy') {
+      try { await navigator.clipboard.writeText(planText()); $('planMsg').textContent = 'Copied. Paste it anywhere.'; } catch (err) { $('planMsg').textContent = 'Couldn\'t copy. Try again.'; }
+      return;
+    } else return;
+    savePlan();
+    drawQuarters();
+  });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-look]');
+    if (!b) return;
+    $('findQ').value = b.dataset.look; findUi.all = false; drawFind();
+    $('findQ').scrollIntoView({ block: 'start' });
+  });
+}
+
+/** Highest-graded classes that count for the chosen college's GEs (only what's still open, if classes were added). */
+function topGEs(limit = 10) {
+  const college = getCollege();
+  if (!college) return null;
+  const major = state.reqs.majors.find((m) => m.id === $('major').value) || { requirements: [], subjects: [], minGrade: 'C-' };
+  const t = state.transcript || { courses: [], transfers: [], events: [], ap: [], source: 'none' };
+  const pool = buildPool(t, $('extra').value);
+  const have = new Set(pool.filter((c) => c.status !== 'fail').flatMap((c) => [c.code, stripR(c.code)]));
+  const best = new Map();
+  for (const r of evaluate(major, null, college, t, pool).ge) {
+    if (r.need <= 0 || ['manual', 'event'].includes(r.req.type)) continue;
+    const parts = r.regions && !r.got.length ? r.regions.map((x) => ({ ...r, chosen: x })) : [r];
+    for (const part of parts) for (const code of candidates(part, pool, major)) {
+      if (best.has(code) || isUpper(code) || !prereqsMet(code, have) || wrongTrack(code, have) || (LANGUAGE.test(code) && !/lang/.test(r.req.id))) continue;
+      const s = suggestable(code, nextSeason(), 100);
+      if (s) best.set(code, { ...s, slot: { name: r.req.name + (part.chosen ? `: ${part.chosen.region.name}` : '') } });
+    }
+  }
+  return [...best.values()].sort((a, b) => b.g - a.g).slice(0, limit);
+}
+function topGEsHTML() {
+  const list = topGEs();
+  if (!list) return `<div data-useful><p class="find-sum">Which college are you in? Each one has its own GEs.</p><div class="picks">${state.reqs.colleges.map((c) => `<button type="button" class="pick" data-college="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div></div>`;
+  const name = state.reqs.colleges.find((c) => c.id === $('college').value).name;
+  return `<div data-useful><h2>GEs with the highest grades</h2><p class="find-sum">${esc(name)}, lower-division, no prerequisites you're missing, usually taught in ${SEASON_NAME[nextSeason()]}. High grades don't always mean less work.</p><ul>${list.map((o) => pickRow(o)).join('')}</ul></div>`;
+}
+
+// ------------------------------------------------------------ step 2: tap the classes you've taken
+const PICK_CAP = 8;
+let popular = null;
+/** Students graded in a class since 2012: puts the classes people actually take first. */
+function popularity(code) {
+  if (!popular && state.gradesReady) popular = new Map(Object.entries(state.grades).map(([c, l]) => [c, l.reduce((s, r) => s + r.n, 0)]));
+  return popular ? popular.get(code) || 0 : 0;
+}
+const pickBtn = (code, long) => `<button type="button" class="pick" data-pick="${esc(code)}" aria-pressed="${picked.has(code)}" title="${esc(state.titles[code] || '')}">${esc(code)}${long && state.titles[code] ? ` <small>${esc(state.titles[code])}</small>` : ''}</button>`;
+let pickShown = new Set();
+function drawPicker() {
+  const find = (list, id) => (state.reqs ? state.reqs[list].find((x) => x.id === $(id).value) : null);
+  const major = find('majors', 'major'); const minor = find('minors', 'minor'); const college = getCollege();
+  pickShown = new Set();
+  if (!major && !college) { $('pickGroups').innerHTML = '<p class="hint">Pick your major and college first, and your classes show up here.</p>'; drawPicked(); return; }
+  const lower = []; const upper = [];
+  for (const req of [...(major ? major.requirements : []), ...(minor ? minor.requirements : []), ...(college ? college.requirements : [])]) {
+    if (!['all', 'groups', 'choose'].includes(req.type)) continue;
+    let codes = [...new Set([...(req.courses || []), ...(req.groups || []).flat()])];
+    if ((req.ranges || []).length) codes = [...new Set([...codes, ...Object.keys(state.grades).filter((c) => matches(req, c))])];
+    for (const [list, keep] of [[lower, (c) => !isUpper(c)], [upper, isUpper]]) {
+      let some = codes.filter((c) => keep(c) && !pickShown.has(c));
+      if (some.length > PICK_CAP) some = some.sort((a, b) => popularity(b) - popularity(a)).slice(0, PICK_CAP).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      if (!some.length) continue;
+      some.forEach((c) => pickShown.add(c));
+      list.push(`<div class="pick-group"><h4>${esc(req.name)}</h4><div class="picks">${some.map((c) => pickBtn(c)).join('')}</div></div>`);
+    }
+  }
+  $('pickGroups').innerHTML = lower.join('') + (upper.length ? `<details class="fold pick-more"><summary>Upper-division classes</summary>${upper.join('')}</details>` : '');
+  drawPicked();
+}
+/** The count, plus any tapped class that isn't in the groups below. */
+function drawPicked() {
+  const n = picked.size;
+  $('pickCount').textContent = n ? `${n} class${n === 1 ? '' : 'es'} added` : 'Tap every class you\'ve taken or are taking now';
+  $('pickCount').classList.toggle('on', !!n);
+  $('pickAlso').innerHTML = [...picked].filter((c) => !pickShown.has(c)).map((c) => pickBtn(c)).join('');
+  document.querySelectorAll('[data-pick]').forEach((b) => b.setAttribute('aria-pressed', picked.has(b.dataset.pick)));
+}
+/** "math 20a, 20b psyc 1" -> ['MATH 20A', 'MATH 20B', 'PSYC 1'] (a bare number keeps the last subject) */
+function codesIn(text) {
+  const out = [];
+  let subj = '';
+  for (const m of text.toUpperCase().matchAll(/([A-Z]{2,5})?[\s-]*0*(\d{1,3}[A-Z]{0,3})\b/g)) {
+    if (m[1]) subj = NICK_CODE[m[1].toLowerCase()] ? NICK_CODE[m[1].toLowerCase()].toUpperCase() : m[1];
+    const code = `${subj} ${m[2]}`;
+    if (subj && (state.grades[code] || state.catalog[code]) && !out.includes(code)) out.push(code);
+  }
+  return out;
+}
+function drawPickSug() {
+  const q = $('pickQ').value.trim();
+  const many = codesIn(q);
+  if (many.length > 1) {
+    $('pickSug').innerHTML = `<button type="button" class="pick pick-all" data-pickall="${esc(many.join(','))}">Add all ${many.length}: ${esc(many.join(', '))}</button>`;
+    return;
+  }
+  if (q.length < 2 || !state.gradesReady) { $('pickSug').innerHTML = ''; return; }
+  const codes = findClasses(q).slice(0, 6);
+  $('pickSug').innerHTML = codes.length ? codes.map((c) => pickBtn(c, true)).join('') : '<p class="hint">No class matches that.</p>';
+}
+function setMode(tap) {
+  $('tapPane').hidden = !tap; $('pastePane').hidden = tap;
+  $('tapPane').closest('.setup').classList.toggle('tapping', tap);
+  $('modeTap').setAttribute('aria-selected', tap); $('modePaste').setAttribute('aria-selected', !tap);
+}
+function initPicker() {
+  // phones can't copy the whole TSS page, so they start on tapping; computers start on pasting
+  setMode(picked.size > 0 || matchMedia('(max-width: 720px)').matches);
+  $('modeTap').onclick = () => setMode(true);
+  $('modePaste').onclick = () => setMode(false);
+  $('pickQ').oninput = drawPickSug;
+  $('pickQ').onkeydown = (e) => { if (e.key === 'Enter') { const b = $('pickSug').querySelector('button'); if (b) b.click(); } };
+  $('tapPane').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pick], [data-pickall]');
+    if (!b) return;
+    const code = b.dataset.pick;
+    if (b.dataset.pickall) b.dataset.pickall.split(',').forEach((c) => picked.add(c));
+    else if (picked.has(code)) picked.delete(code); else picked.add(code);
+    try { localStorage.setItem('planner.picked', JSON.stringify([...picked])); } catch (err) { /* storage blocked */ }
+    if (b.closest('#pickSug')) { $('pickQ').value = ''; drawPickSug(); $('pickQ').focus(); }
+    drawPicked();
+    if (state.transcript && !$('results').hidden) render();
+  });
+  drawPicker();
 }
 
 // ------------------------------------------------------------ setup
@@ -1048,10 +1452,15 @@ function clearMyData() {
   avoid.hide = false;
   drawAvoid();
   drawFind();
+  picked.clear();
+  plan.units = 16; plan.skip = [];
+  drawPicker();
   state.transcript = null;
   state.have = null;
   state.ui = {};
   $('region').value = '';
+  $('path').value = ''; $('visa').checked = false; $('trUnits').value = ''; $('trField').hidden = true;
+  enhanceSelect($('path'));
   $('paste').value = '';
   $('extra').value = '';
   $('pasteStatus').textContent = 'Cleared. Nothing from you is stored in this browser now.';
@@ -1081,7 +1490,7 @@ async function copyShareLink() {
   let ok = false;
   try { await navigator.clipboard.writeText(url); ok = true; } catch (e) { ok = false; }
   $('shareMsg').innerHTML = ok
-    ? 'Link copied. It has your major, minor, college and the classes you typed, never your Academic History.'
+    ? 'Link copied. It has your major, minor and college, plus anything typed under "Classes you\'re taking now". Tapped classes and your Academic History are never in it.'
     : `Copy this link: <input class="share-url" readonly value="${esc(url)}">`;
   const box = $('shareMsg').querySelector('input');
   if (box) { box.focus(); box.select(); }
@@ -1102,12 +1511,12 @@ function applyShareHash() {
 }
 
 function saveChoices() {
-  localStorage.setItem('planner.choices', JSON.stringify({ major: $('major').value, minor: $('minor').value, college: $('college').value, region: $('region').value }));
+  localStorage.setItem('planner.choices', JSON.stringify({ major: $('major').value, minor: $('minor').value, college: $('college').value, region: $('region').value, path: $('path').value, visa: $('visa').checked, trUnits: $('trUnits').value }));
 }
 
 // ERC's Regional Specialization: a step-1 picker that shows only for a college with a "region" requirement
 function regionReq() {
-  const college = state.reqs && state.reqs.colleges.find((c) => c.id === $('college').value);
+  const college = getCollege();
   return college ? college.requirements.find((r) => r.id === 'region') : null;
 }
 function fillRegionPicker(want) {
@@ -1131,10 +1540,36 @@ const squash = (x) => String(x).toUpperCase().replace(/[^A-Z0-9]/g, '');
 let findIndex = null;
 function buildFindIndex() {
   findIndex = Object.keys(state.grades).map((code) => ({
-    code, key: squash(code), text: `${code} ${state.titles[code] || ''} ${(state.grades[code] || []).map((r) => r.p).join(' ')}`.toLowerCase(),
+    code, key: squash(code), text: `${code} ${state.titles[code] || ''} ${(state.catalog[code] || [''])[0]} ${(state.grades[code] || []).map((r) => r.p).join(' ')}`.toLowerCase(),
   }));
 }
-function findClasses(q) {
+// what students type -> what the records say
+const PHRASE = { 'multivariable calculus': 'math 20c', multivariable: 'math 20c', 'intro psych': 'psyc 1', 'intro to psych': 'psyc 1', 'intro to psychology': 'psyc 1', 'calc 3': 'math 20c' };
+const DEPT = { linguistics: 'lign', philosophy: 'phil', sociology: 'soci', psychology: 'psyc', economics: 'econ', anthropology: 'anth', communication: 'comm', communications: 'comm', chemistry: 'chem', physics: 'phys', biology: 'bild', music: 'mus', 'political science': 'poli', 'poli sci': 'poli', 'cognitive science': 'cogs', 'cog sci': 'cogs', 'computer science': 'cse', cs: 'cse', math: 'math', mathematics: 'math', history: 'hi', literature: 'lt', theatre: 'td', dance: 'tdmv', 'data science': 'dsc', education: 'eds', 'ethnic studies': 'ethn', 'visual arts': 'vis', art: 'vis', astronomy: 'astr' };
+const ROMAN = { 1: 'i', 2: 'ii', 3: 'iii' };
+const NICK = { gen: 'general', chem: 'chemistry', econ: 'economics', bio: 'biology', lab: 'laboratory', calc: 'calculus', ochem: 'organic chemistry', orgo: 'organic chemistry', stats: 'statistic', micro: 'microeconomics', macro: 'macroeconomics', psych: 'psycholog', soc: 'sociolog' };
+const NICK_CODE = { soc: 'soci', sociology: 'soci', psych: 'psyc', cs: 'cse', physics: 'phys', bio: 'bild', philosophy: 'phil', chemistry: 'chem' };
+function findClasses(raw) {
+  let q = raw.toLowerCase().replace(/^\s*(professor|prof|dr)\b\.?\s*/, '');
+  q = q.replace(/^([a-z]+)(?=[\s-]*\d)/, (w) => NICK_CODE[w] || w);
+  q = PHRASE[q.trim()] || q;
+  if (DEPT[q.trim()]) return byDept(DEPT[q.trim()]);
+  const exact = searchClasses(q, 30);
+  if (exact.length) return exact;
+  // looser tries: full words for nicknames, then "2" as "II", then without the number
+  const words = q.split(/\s+/).filter((w) => !['intro', 'to', 'the', 'of', 'and', 'in', 'class', 'classes'].includes(w)).map((w) => NICK[w] || w);
+  for (const tryWords of [words, words.map((w) => ROMAN[w] || w), words.filter((w) => !/^\d$/.test(w))]) {
+    const hit = tryWords.length ? searchClasses(tryWords.join(' '), 30) : [];
+    if (hit.length) return hit;
+  }
+  return searchClasses(q); // last resort: letters anywhere inside a word
+}
+/** A department by name: its most-taken recent lower-division classes first. */
+function byDept(prefix) {
+  const size = (code) => state.grades[code].reduce((s, r) => s + (isRecent(r) ? r.n : 0), 0) * (isUpper(code) ? 0.5 : 1);
+  return Object.keys(state.grades).filter((c) => subjOf(c).toLowerCase().startsWith(prefix)).map((c) => [c, size(c)]).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+}
+function searchClasses(q, min = 0) {
   const key = squash(q);
   const words = q.toLowerCase().split(/[\s,]+/).filter(Boolean);
   if (!key) return [];
@@ -1145,35 +1580,63 @@ function findClasses(q) {
     if (c.key === key) score = 100;                                      // exact: POLI111B
     else if (m && c.key.startsWith(key) && !/^\d/.test(c.key.slice(key.length))) score = 90; // POLI111 -> 111A, 111B
     else if (m && c.key.startsWith(key)) score = 50;                     // POLI11 -> 110-119
-    else if (words.every((w) => c.text.includes(w))) score = 20;         // title or professor words
-    if (score) scored.push({ c, score });
+    else if (words.every((w) => c.text.includes(w))) score = words.every((w) => c.text.includes(` ${w}`)) ? 30 : 20; // title or professor words; whole words beat 'smith' in Goldsmith
+    if (score && score >= min) scored.push({ c, score });
   }
-  scored.sort((a, b) => b.score - a.score || a.c.code.localeCompare(b.c.code, undefined, { numeric: true }));
+  // word searches: the classes most students take come first (for a professor, the ones they teach most)
+  const size = new Map();
+  if (scored.length && scored.every((x) => x.score < 50)) {
+    for (const { c } of scored) {
+      const all = state.grades[c.code];
+      const hit = all.filter((r) => words.some((w) => ` ${r.p.toLowerCase()}`.includes(` ${w}`)));
+      const list = hit.length ? hit : all;
+      size.set(c.code, list.reduce((s, r) => s + r.n * (isRecent(r) ? 10 : 1), 0));
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || (size.get(b.c.code) || 0) - (size.get(a.c.code) || 0) || a.c.code.localeCompare(b.c.code, undefined, { numeric: true }));
   // a course-code search ("poli 111") shouldn't also list classes whose titles happen to contain those words
   const best = scored.length ? scored[0].score : 0;
   return scored.filter((x) => best < 50 || x.score >= 50).map((x) => x.c.code);
 }
 const findUi = { all: false };
+const MIX_KEY = '<p class="legend">Grades: <span><i style="background:#1a7f4b"></i>A</span><span><i style="background:#00629b"></i>B</span><span><i style="background:#c69214"></i>C</span><span><i style="background:#d9822b"></i>D</span><span><i style="background:#b5452c"></i>F</span><span><i style="background:#9aa5b1"></i>Withdrew</span></p>';
+function matchLine(codes, q) {
+  const profs = (state.grades[codes[0]] || []).length;
+  if (codes.length > 1 && squash(codes[0]) !== squash(q)) return `${codes.length} classes match.`;
+  return `${esc(codes[0])}: ${profs} professor${profs === 1 ? '' : 's'}${codes.length > 1 ? `, plus ${codes.length - 1} similar class${codes.length === 2 ? '' : 'es'}` : ''}.`;
+}
 function drawFind() {
   const q = $('findQ').value.trim();
   const out = $('findOut');
   if (q.length < 2) { out.innerHTML = ''; return; }
+  if (!state.gradesReady) { out.innerHTML = '<p class="empty">Loading grades…</p>'; return; }
+  if (/^eas[yi]/i.test(q)) {
+    out.innerHTML = topGEsHTML();
+    out.querySelectorAll('[data-college]').forEach((b) => (b.onclick = () => { $('college').value = b.dataset.college; $('college').dispatchEvent(new Event('change')); drawFind(); }));
+    return;
+  }
   const codes = findClasses(q);
-  if (!codes.length) { out.innerHTML = '<p class="empty">No class in the grade data matches that. Classes that only ran with fewer than 10 students, or only in summer, aren\'t in the data.</p>'; return; }
+  if (!codes.length) { out.innerHTML = '<p class="empty">No class in the grade data matches that. Classes that only ran with fewer than 10 students, or only in summer, aren\'t in the data. For a professor, try just the last name.</p>'; return; }
   const shownCodes = codes.slice(0, findUi.all ? 60 : 8);
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const profHit = (r) => words.every((w) => `${r.code} ${state.titles[r.code] || ''} ${r.p}`.toLowerCase().includes(w));
+  // searching by topic: a couple of professors per class, so several classes fit; one class shows more
+  const perClass = findUi.all ? 99 : codes.length === 1 || squash(codes[0]) === squash(q) ? 6 : 2;
+  const words = q.toLowerCase().replace(/^\s*(professor|prof|dr)\b\.?\s*/, '').split(/[\s,]+/).filter(Boolean);
+  const profHit = (r) => words.every((w) => ` ${r.code} ${state.titles[r.code] || ''} ${r.p}`.toLowerCase().includes(` ${w}`));
   let rows = [];
+  let trimmed = false;
   for (const code of shownCodes) {
-    let list = (state.grades[code] || []).map((r) => ({ code, ...r }));
+    let list = (state.grades[code] || []).map((r) => ({ code, ...r })).filter((r) => !(avoid.hide && isAvoided(r.p)));
     // a search by professor name shows only that professor's rows
     if (list.some(profHit) && !list.every(profHit) && !squash(code).startsWith(squash(q).slice(0, 3))) list = list.filter(profHit);
-    rows.push(...list.sort((a, b) => isAvoided(a.p) - isAvoided(b.p) || isRecent(b) - isRecent(a) || b.g - a.g));
+    rows.push(...list.sort((a, b) => isAvoided(a.p) - isAvoided(b.p) || isRecent(b) - isRecent(a) || b.g - a.g).slice(0, perClass));
+    trimmed = trimmed || list.length > perClass;
   }
-  const more = codes.length > shownCodes.length;
-  out.innerHTML = `<p class="find-sum">${codes.length} class${codes.length === 1 ? '' : 'es'} match. Professors who taught since ${esc(recentLabel())} come first; click a row for details.</p>`
-    + tableHTML(rows, rows.length)
-    + (more || findUi.all ? `<div class="actions"><button class="link" data-findmore>${findUi.all ? 'Show fewer' : `Show more (${codes.length} classes)`}</button></div>` : '');
+  if (!rows.length) { out.innerHTML = '<p class="empty">Everyone who matches is on your avoid list, and you chose to hide them.</p>'; return; }
+  const limit = findUi.all ? rows.length : 10;
+  const more = codes.length > shownCodes.length || rows.length > limit || trimmed;
+  out.innerHTML = `<p class="find-sum">${matchLine(codes, q)} Professors who taught since ${esc(recentLabel())} come first. Tap a row for details.</p>${MIX_KEY}`
+    + tableHTML(rows, limit)
+    + (more || findUi.all ? `<div class="actions"><button class="link" data-findmore>${findUi.all ? 'Show fewer' : 'Show more'}</button></div>` : '');
   const b = out.querySelector('[data-findmore]');
   if (b) b.onclick = () => { findUi.all = !findUi.all; drawFind(); };
 }
@@ -1291,34 +1754,40 @@ function initAvoid() {
 }
 
 async function init() {
-  const [reqs, grades, prereqs] = await Promise.all([
-    fetch('data/requirements.json?v=01f12c62').then((r) => r.json()),
-    fetch('data/grades.json?v=01f12c62').then((r) => r.json()),
-    fetch('data/prereqs.json?v=01f12c62').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+  // the small requirements file makes the form usable; the big grades file arrives in the background
+  const gradesIn = Promise.all([
+    fetch('data/grades.json?v=01f68d26').then((r) => r.json()),
+    fetch('data/prereqs.json?v=01f68d26').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+    fetch('data/catalog.json?v=01f68d26').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
   ]);
-  state.prereqs = prereqs;
+  gradesIn.catch(() => {}); // reported below
+  const reqs = await fetch('data/requirements.json?v=01f68d26').then((r) => r.json());
   state.reqs = reqs;
-  state.grades = grades.grades;
-  state.titles = grades.titles;
-  buildFindIndex();
-  initAvoid();
   let findTimer;
   $('findQ').addEventListener('input', () => { clearTimeout(findTimer); findUi.all = false; findTimer = setTimeout(drawFind, 120); });
+  document.querySelectorAll('[data-try]').forEach((b) => (b.onclick = () => { $('findQ').value = b.dataset.try; findUi.all = false; drawFind(); }));
   $('usualLbl').textContent = `in ${SEASON_NAME[nextSeason()]}`;
-  $('usualLbl').parentElement.title += ` Based on ${pastSameSeason().join(', ')}.`;
+  const rep = reportURL('General');
+  if (rep) { $('reportLink').href = rep; $('reportLink').hidden = false; }
   [...reqs.majors, ...reqs.minors, ...reqs.colleges].forEach((x) => x.requirements.forEach(indexReq));
   reqs.university.forEach(indexReq);
 
   const byName = (a, b) => a.name.localeCompare(b.name);
   const opt = (m) => `<option value="${m.id}">${esc(m.name)}</option>`;
-  const full = reqs.majors.filter((m) => !m.generic).sort(byName);
+  // no major yet: GEs, plus classes that many majors ask for
+  reqs.majors.unshift({ id: 'UNDECLARED', name: 'Undeclared (undecided)', transcriptMatch: 'undeclared', minGrade: 'C-', requirements: [], subjects: [], undeclared: true });
+  const full = reqs.majors.filter((m) => !m.generic && !m.undeclared).sort(byName);
   const generic = reqs.majors.filter((m) => m.generic).sort(byName);
-  $('major').innerHTML = '<option value="">Pick your major</option>' + `<optgroup label="Full checklist">${full.map(opt).join('')}</optgroup>` +
+  $('major').innerHTML = '<option value="">Pick your major</option><option value="UNDECLARED">Undeclared (undecided)</option>' + `<optgroup label="Full checklist">${full.map(opt).join('')}</optgroup>` +
     `<optgroup label="All other majors (department ranking)">${generic.map(opt).join('')}</optgroup>`;
   $('minor').innerHTML = '<option value="">No minor</option>' + [...reqs.minors].sort(byName).map(opt).join('');
   $('college').innerHTML = '<option value="">Pick your college</option>' + reqs.colleges.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
   const saved = JSON.parse(localStorage.getItem('planner.choices') || '{}');
   for (const id of ['major', 'minor', 'college']) if (saved[id] != null && [...$(id).options].some((o) => o.value === saved[id])) $(id).value = saved[id];
+  if (['done', 'not'].includes(saved.path)) $('path').value = saved.path;
+  $('visa').checked = saved.visa === true;
+  $('trUnits').value = +saved.trUnits > 0 ? +saved.trUnits : '';
+  $('trField').hidden = !isTransfer();
   fillRegionPicker();
   enhanceAll();
 
@@ -1330,15 +1799,29 @@ async function init() {
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); };
   $('paste').addEventListener('paste', () => setTimeout(() => loadTSS($('paste').value), 0));
-  $('goBtn').onclick = () => {
+  $('goBtn').onclick = async () => {
+    if (!$('major').value || !$('college').value) {
+      const id = $('major').value ? 'college' : 'major';
+      $('pasteStatus').textContent = '';
+      $('error').textContent = `Pick your ${!$('major').value && !$('college').value ? 'major and college' : id} in step 1 first.`;
+      $('error').hidden = false;
+      $(id).parentElement.querySelector('.dd-btn').focus();
+      return;
+    }
+    if (!state.gradesReady && $('major').value && $('college').value) {
+      $('pasteStatus').textContent = 'Loading grades…';
+      try { await state.ready; } catch (e) { return; }
+    }
     const text = $('paste').value.trim();
     if (text) loadTSS(text);
-    else if (state.transcript) render();
-    else showEmptyPlan('Showing every requirement with no classes counted yet. Add your classes in step 2 to see only what you still need.');
+    else if (state.transcript && state.transcript.source !== 'none') render();
+    else if (picked.size) showEmptyPlan(`Counting the ${picked.size} class${picked.size === 1 ? '' : 'es'} you tapped.`);
+    else showEmptyPlan('Showing every requirement. Add your classes in step 2 to see only what you still need.');
     if (!$('results').hidden) $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   $('shareBtn').onclick = copyShareLink;
-  for (const id of ['major', 'minor', 'college']) $(id).onchange = () => { if (id === 'college') fillRegionPicker(); saveChoices(); render(); };
+  for (const id of ['major', 'minor', 'college']) $(id).onchange = () => { if (id === 'college') fillRegionPicker(); $('error').hidden = true; saveChoices(); drawPicker(); render(); };
+  for (const id of ['path', 'visa', 'trUnits']) $(id).onchange = () => { $('trField').hidden = !isTransfer(); fillRegionPicker(); saveChoices(); drawPicker(); if (!$('results').hidden) render(); };
   $('region').onchange = () => { if (state.ui.region) delete state.ui.region.region; saveChoices(); render(); };
   for (const id of ['since', 'minN', 'onlyOffered', 'onlyUsual']) $(id).onchange = render;
   const syncOffer = () => {
@@ -1364,7 +1847,29 @@ async function init() {
   const shared = applyShareHash();
   if (restored) render();
   else if (shared) showEmptyPlan('Opened a shared plan. Add your own classes in step 2 to see what you still need.');
-  window.__planner = { state, loadFile, loadTSS, parseTranscript, parseTSS, shareURL };
+  initPicker();
+  initQuarters();
+  state.ready = gradesIn.then(([grades, prereqs, catalog]) => {
+    state.prereqs = prereqs;
+    state.catalog = catalog;
+    state.grades = grades.grades;
+    state.titles = grades.titles;
+    state.gradesReady = true;
+    buildFindIndex();
+    initAvoid();
+    $('usualLbl').parentElement.title += ` Based on ${pastSameSeason().join(', ')}.`;
+    drawPicker();
+    drawFind();
+    if (state.transcript) render();
+  });
+  window.__formReady = true;
+  try { await state.ready; } catch (e) {
+    console.error(e);
+    $('error').textContent = 'The grade data didn\'t load. Check your connection and refresh the page.';
+    $('error').hidden = false;
+    return;
+  }
+  window.__planner = { state, loadFile, loadTSS, parseTranscript, parseTSS, shareURL, topGEs, quarters: () => quarters, planText };
 }
 
 init();
