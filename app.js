@@ -1,5 +1,5 @@
-import { enhanceAll, enhanceSelect } from './dropdown.js?v=01f68d26';
-import * as sched from './schedule.js?v=01f68d26';
+import { enhanceAll, enhanceSelect } from './dropdown.js?v=d2f76260';
+import * as sched from './schedule.js?v=d2f76260';
 
 // "Plan next quarter" (pasting TSS listings, weekly grid, confirmed-offered badges) is switched off for now
 // at jackson's request (2026-12-18). Set to true and un-hide #sched in index.html to bring it back.
@@ -1756,12 +1756,12 @@ function initAvoid() {
 async function init() {
   // the small requirements file makes the form usable; the big grades file arrives in the background
   const gradesIn = Promise.all([
-    fetch('data/grades.json?v=01f68d26').then((r) => r.json()),
-    fetch('data/prereqs.json?v=01f68d26').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
-    fetch('data/catalog.json?v=01f68d26').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+    fetch('data/grades.json?v=d2f76260').then((r) => r.json()),
+    fetch('data/prereqs.json?v=d2f76260').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+    fetch('data/catalog.json?v=d2f76260').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
   ]);
   gradesIn.catch(() => {}); // reported below
-  const reqs = await fetch('data/requirements.json?v=01f68d26').then((r) => r.json());
+  const reqs = await fetch('data/requirements.json?v=d2f76260').then((r) => r.json());
   state.reqs = reqs;
   let findTimer;
   $('findQ').addEventListener('input', () => { clearTimeout(findTimer); findUi.all = false; findTimer = setTimeout(drawFind, 120); });
